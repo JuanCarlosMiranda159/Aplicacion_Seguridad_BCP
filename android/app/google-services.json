@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "167300554803",
+    "project_id": "j-bcp-1f5e3",
+    "storage_bucket": "j-bcp-1f5e3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:167300554803:android:d944be9b44ca82e4c14346",
+        "android_client_info": {
+          "package_name": "com.example.aplicacion_bcp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBraoM46X0stmjVcrNsk457MjS8BxWQ6lM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
