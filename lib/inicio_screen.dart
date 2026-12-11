@@ -21,12 +21,7 @@ class InicioScreen extends StatefulWidget {
 }
 
 class _InicioScreenState extends State<InicioScreen> {
-  double limiteAlerta = 500;
-  String horarioBloqueo = '23:00 - 06:00';
-
-  bool cargandoConfiguracion = true;
   bool procesandoCompra = false;
-
   String? tarjetaSeleccionadaId;
 
   final TextEditingController montoController = TextEditingController(
@@ -35,7 +30,6 @@ class _InicioScreenState extends State<InicioScreen> {
 
   DocumentReference<Map<String, dynamic>>? get referenciaUsuario {
     final usuario = FirebaseAuth.instance.currentUser;
-
     if (usuario == null) return null;
 
     return FirebaseFirestore.instance.collection('usuarios').doc(usuario.uid);
@@ -48,45 +42,12 @@ class _InicioScreenState extends State<InicioScreen> {
   @override
   void initState() {
     super.initState();
-    cargarConfiguracion();
     inicializarTarjeta();
-  }
-
-  Future<void> cargarConfiguracion() async {
-    try {
-      final referencia = referenciaUsuario;
-
-      if (referencia == null) {
-        throw Exception('No existe una sesión de usuario.');
-      }
-
-      final documento = await referencia.get();
-      final datos = documento.data() ?? {};
-
-      if (!mounted) return;
-
-      setState(() {
-        limiteAlerta = (datos['limiteAlerta'] as num?)?.toDouble() ?? 500;
-
-        horarioBloqueo = datos['horarioBloqueo'] as String? ?? '23:00 - 06:00';
-
-        cargandoConfiguracion = false;
-      });
-    } catch (e) {
-      debugPrint('Error al cargar configuración: $e');
-
-      if (!mounted) return;
-
-      setState(() {
-        cargandoConfiguracion = false;
-      });
-    }
   }
 
   Future<void> inicializarTarjeta() async {
     try {
       final referencia = referenciaTarjetas;
-
       if (referencia == null) return;
 
       final tarjetas = await referencia.get();
@@ -97,7 +58,7 @@ class _InicioScreenState extends State<InicioScreen> {
           'ultimosDigitos': '9020',
           'titular': 'CARLOS MIRANDA',
           'activa': true,
-          'limiteAlerta': 500,
+          'limiteAlerta': 500.0,
           'horarioBloqueo': '23:00 - 06:00',
           'otpActivado': true,
           'saldo': 5000.00,
@@ -110,18 +71,31 @@ class _InicioScreenState extends State<InicioScreen> {
           tarjetaSeleccionadaId = nuevaTarjeta.id;
         });
       } else {
-        // Inicializar el saldo de tarjetas antiguas que aún no lo tengan.
-        // Nunca se modifica el saldo de una tarjeta que ya tenga uno.
         final batch = FirebaseFirestore.instance.batch();
-
         bool hayCambios = false;
 
         for (final documento in tarjetas.docs) {
           final datos = documento.data();
+          final actualizaciones = <String, dynamic>{};
 
           if (datos['saldo'] == null) {
-            batch.update(documento.reference, {'saldo': 5000.00});
+            actualizaciones['saldo'] = 5000.00;
+          }
 
+          if (datos['limiteAlerta'] == null) {
+            actualizaciones['limiteAlerta'] = 500.0;
+          }
+
+          if (datos['horarioBloqueo'] == null) {
+            actualizaciones['horarioBloqueo'] = '23:00 - 06:00';
+          }
+
+          if (datos['otpActivado'] == null) {
+            actualizaciones['otpActivado'] = true;
+          }
+
+          if (actualizaciones.isNotEmpty) {
+            batch.update(documento.reference, actualizaciones);
             hayCambios = true;
           }
         }
@@ -151,11 +125,7 @@ class _InicioScreenState extends State<InicioScreen> {
 
     if (resultado == true) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Tarjeta agregada correctamente. Saldo inicial: S/ 5,000.00',
-          ),
-        ),
+        const SnackBar(content: Text('Tarjeta agregada correctamente.')),
       );
     }
   }
@@ -177,32 +147,22 @@ class _InicioScreenState extends State<InicioScreen> {
     );
   }
 
-  Future<void> abrirLimiteAlerta() async {
+  Future<void> abrirLimiteAlerta(String tarjetaId, double limiteActual) async {
     final resultado = await Navigator.push<double>(
       context,
       MaterialPageRoute(
-        builder: (context) => LimiteAlertaScreen(limiteActual: limiteAlerta),
+        builder: (context) => LimiteAlertaScreen(limiteActual: limiteActual),
       ),
     );
 
     if (!mounted || resultado == null) return;
 
     try {
-      final referencia = referenciaUsuario;
-
-      if (referencia == null) {
-        throw Exception('No existe una sesión de usuario.');
-      }
-
-      await referencia.set({
+      await referenciaTarjetas!.doc(tarjetaId).update({
         'limiteAlerta': resultado,
-      }, SetOptions(merge: true));
+      });
 
       if (!mounted) return;
-
-      setState(() {
-        limiteAlerta = resultado;
-      });
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Límite guardado correctamente.')),
@@ -210,39 +170,32 @@ class _InicioScreenState extends State<InicioScreen> {
     } catch (e) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo guardar el límite: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error al guardar límite: $e')));
     }
   }
 
-  Future<void> abrirBloqueoHorario() async {
+  Future<void> abrirBloqueoHorario(
+    String tarjetaId,
+    String horarioActual,
+  ) async {
     final resultado = await Navigator.push<String>(
       context,
       MaterialPageRoute(
         builder: (context) =>
-            BloqueoHorarioScreen(horarioActual: horarioBloqueo),
+            BloqueoHorarioScreen(horarioActual: horarioActual),
       ),
     );
 
     if (!mounted || resultado == null) return;
 
     try {
-      final referencia = referenciaUsuario;
-
-      if (referencia == null) {
-        throw Exception('No existe una sesión de usuario.');
-      }
-
-      await referencia.set({
+      await referenciaTarjetas!.doc(tarjetaId).update({
         'horarioBloqueo': resultado,
-      }, SetOptions(merge: true));
+      });
 
       if (!mounted) return;
-
-      setState(() {
-        horarioBloqueo = resultado;
-      });
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Horario guardado correctamente.')),
@@ -250,15 +203,14 @@ class _InicioScreenState extends State<InicioScreen> {
     } catch (e) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo guardar el horario: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error al guardar horario: $e')));
     }
   }
 
   int convertirMinutos(String hora) {
     final partes = hora.split(':');
-
     if (partes.length != 2) return 0;
 
     final horas = int.tryParse(partes[0]) ?? 0;
@@ -267,9 +219,8 @@ class _InicioScreenState extends State<InicioScreen> {
     return horas * 60 + minutos;
   }
 
-  bool estaDentroDelHorarioBloqueado() {
-    final partes = horarioBloqueo.split(' - ');
-
+  bool estaDentroDelHorarioBloqueado(String horario) {
+    final partes = horario.split(' - ');
     if (partes.length != 2) return false;
 
     final inicio = convertirMinutos(partes[0]);
@@ -285,8 +236,6 @@ class _InicioScreenState extends State<InicioScreen> {
     return minutosActuales >= inicio || minutosActuales < fin;
   }
 
-  // Registra el movimiento y actualiza el saldo en una sola transacción.
-  // Así evitamos descontar dinero si el registro del movimiento falla.
   Future<Map<String, dynamic>> registrarMovimiento({
     required String tarjetaId,
     required double monto,
@@ -307,61 +256,50 @@ class _InicioScreenState extends State<InicioScreen> {
 
     final movimientoRef = tarjetaRef.collection('movimientos').doc();
 
-    try {
-      final resultado = await FirebaseFirestore.instance.runTransaction((
-        transaction,
-      ) async {
-        final tarjetaSnapshot = await transaction.get(tarjetaRef);
+    return await FirebaseFirestore.instance.runTransaction((transaction) async {
+      final tarjetaSnapshot = await transaction.get(tarjetaRef);
 
-        if (!tarjetaSnapshot.exists) {
-          throw Exception('La tarjeta ya no existe.');
+      if (!tarjetaSnapshot.exists) {
+        throw Exception('La tarjeta ya no existe.');
+      }
+
+      final datos = tarjetaSnapshot.data() ?? {};
+      final saldoActual = (datos['saldo'] as num?)?.toDouble() ?? 5000.00;
+
+      bool compraAutorizada = autorizada;
+      String motivoFinal = motivo;
+      double nuevoSaldo = saldoActual;
+
+      if (compraAutorizada) {
+        if (monto > saldoActual) {
+          compraAutorizada = false;
+          motivoFinal = 'Saldo insuficiente';
+        } else {
+          nuevoSaldo = saldoActual - monto;
         }
+      }
 
-        final datos = tarjetaSnapshot.data() ?? {};
+      transaction.update(tarjetaRef, {'saldo': nuevoSaldo});
 
-        final saldoActual = (datos['saldo'] as num?)?.toDouble() ?? 5000.00;
-
-        bool compraAutorizada = autorizada;
-        String motivoFinal = motivo;
-        double nuevoSaldo = saldoActual;
-
-        // Solo se descuenta cuando la operación está autorizada.
-        if (compraAutorizada) {
-          if (monto > saldoActual) {
-            compraAutorizada = false;
-            motivoFinal = 'Saldo insuficiente';
-          } else {
-            nuevoSaldo = saldoActual - monto;
-          }
-        }
-
-        transaction.update(tarjetaRef, {'saldo': nuevoSaldo});
-
-        transaction.set(movimientoRef, {
-          'tipo': 'Compra',
-          'comercio': 'Compra simulada',
-          'monto': monto,
-          'estado': compraAutorizada ? 'Autorizada' : 'Rechazada',
-          'motivo': motivoFinal,
-          'fecha': FieldValue.serverTimestamp(),
-        });
-
-        return {
-          'autorizada': compraAutorizada,
-          'motivo': motivoFinal,
-          'saldo': nuevoSaldo,
-        };
+      transaction.set(movimientoRef, {
+        'tipo': 'Compra',
+        'comercio': 'Compra simulada',
+        'monto': monto,
+        'estado': compraAutorizada ? 'Autorizada' : 'Rechazada',
+        'motivo': motivoFinal,
+        'fecha': FieldValue.serverTimestamp(),
       });
 
-      return resultado;
-    } catch (e) {
-      debugPrint('Error al registrar movimiento: $e');
-      rethrow;
-    }
+      return {
+        'autorizada': compraAutorizada,
+        'motivo': motivoFinal,
+        'saldo': nuevoSaldo,
+      };
+    });
   }
 
   Future<void> simularIntentoCompra(String tarjetaId) async {
-    if (cargandoConfiguracion || procesandoCompra) return;
+    if (procesandoCompra) return;
 
     final montoOperacion = double.tryParse(montoController.text.trim());
 
@@ -380,7 +318,7 @@ class _InicioScreenState extends State<InicioScreen> {
       final referencia = referenciaTarjetas?.doc(tarjetaId);
 
       if (referencia == null) {
-        throw Exception('No se encontró la tarjeta seleccionada.');
+        throw Exception('No se encontró la tarjeta.');
       }
 
       final tarjeta = await referencia.get();
@@ -389,12 +327,20 @@ class _InicioScreenState extends State<InicioScreen> {
         throw Exception('La tarjeta ya no existe.');
       }
 
-      if (tarjeta.data()?['activa'] == false) {
-        throw Exception('La tarjeta seleccionada está desactivada.');
+      final datos = tarjeta.data() ?? {};
+
+      if (datos['activa'] == false) {
+        throw Exception('La tarjeta está desactivada.');
       }
 
-      // Comprobar bloqueo horario.
-      if (estaDentroDelHorarioBloqueado()) {
+      final limiteAlerta = (datos['limiteAlerta'] as num?)?.toDouble() ?? 500.0;
+
+      final horarioBloqueo =
+          datos['horarioBloqueo'] as String? ?? '23:00 - 06:00';
+
+      final otpActivado = datos['otpActivado'] as bool? ?? true;
+
+      if (estaDentroDelHorarioBloqueado(horarioBloqueo)) {
         final registro = await registrarMovimiento(
           tarjetaId: tarjetaId,
           monto: montoOperacion,
@@ -420,8 +366,7 @@ class _InicioScreenState extends State<InicioScreen> {
       bool autorizada = true;
       String motivo = 'Compra autorizada';
 
-      // Comprobar límite de alerta.
-      if (montoOperacion > limiteAlerta) {
+      if (montoOperacion > limiteAlerta && otpActivado) {
         final continuar = await Navigator.push<bool>(
           context,
           MaterialPageRoute(
@@ -451,10 +396,11 @@ class _InicioScreenState extends State<InicioScreen> {
           autorizada = false;
           motivo = 'Compra rechazada desde la alerta';
         }
+      } else if (montoOperacion > limiteAlerta && !otpActivado) {
+        autorizada = false;
+        motivo = 'Verificación OTP desactivada';
       }
 
-      // Registrar movimiento y obtener el resultado real de la validación
-      // del saldo disponible.
       final registro = await registrarMovimiento(
         tarjetaId: tarjetaId,
         monto: montoOperacion,
@@ -530,37 +476,43 @@ class _InicioScreenState extends State<InicioScreen> {
           children: [
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(25, 25, 25, 30),
+              padding: const EdgeInsets.fromLTRB(25, 18, 25, 22),
               decoration: const BoxDecoration(
                 color: azulBCP,
                 borderRadius: BorderRadius.vertical(
-                  bottom: Radius.circular(35),
+                  bottom: Radius.circular(30),
                 ),
               ),
-              child: const Column(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     'J-BCP',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 25,
+                      fontSize: 24,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  SizedBox(height: 25),
-                  Text(
-                    'Hola, Carlos',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 27,
-                      fontWeight: FontWeight.bold,
+                  const SizedBox(height: 16),
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Hola, Carlos',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                  SizedBox(height: 8),
-                  Text(
-                    'Protege tus operaciones con tarjeta',
-                    style: TextStyle(color: Colors.white, fontSize: 15),
+                  const SizedBox(height: 5),
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Protege tus operaciones con tarjeta',
+                      style: TextStyle(color: Colors.white70, fontSize: 14),
+                    ),
                   ),
                 ],
               ),
@@ -568,12 +520,12 @@ class _InicioScreenState extends State<InicioScreen> {
 
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(22),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Tarjetas vinculadas',
+                      'Reglas activas',
                       style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.bold,
@@ -582,6 +534,230 @@ class _InicioScreenState extends State<InicioScreen> {
                     ),
 
                     const SizedBox(height: 15),
+
+                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      stream: tarjetas?.snapshots(),
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return const Text(
+                            'No se pudieron cargar las tarjetas.',
+                          );
+                        }
+
+                        if (!snapshot.hasData) {
+                          return const Center(
+                            child: CircularProgressIndicator(color: azulBCP),
+                          );
+                        }
+
+                        final documentos = snapshot.data!.docs;
+
+                        if (documentos.isEmpty) {
+                          return const Text('No hay tarjetas disponibles.');
+                        }
+
+                        // Selección segura: evita el error de firstWhere.
+                        final indiceSeleccionado = documentos.indexWhere(
+                          (doc) => doc.id == tarjetaSeleccionadaId,
+                        );
+
+                        final seleccion = indiceSeleccionado >= 0
+                            ? documentos[indiceSeleccionado]
+                            : documentos[0];
+
+                        final datos = seleccion.data();
+
+                        final limite =
+                            (datos['limiteAlerta'] as num?)?.toDouble() ??
+                            500.0;
+
+                        final horario =
+                            datos['horarioBloqueo'] as String? ??
+                            '23:00 - 06:00';
+
+                        return Column(
+                          children: [
+                            reglaActiva(
+                              icono: Icons.notifications_active_outlined,
+                              titulo: 'Límite de alerta',
+                              valor: 'S/${limite.toStringAsFixed(2)}',
+                              onTap: () =>
+                                  abrirLimiteAlerta(seleccion.id, limite),
+                            ),
+                            const SizedBox(height: 12),
+                            reglaActiva(
+                              icono: Icons.lock_clock,
+                              titulo: 'Bloqueo horario',
+                              valor: horario,
+                              onTap: () =>
+                                  abrirBloqueoHorario(seleccion.id, horario),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Configuración de: ${datos['nombre'] ?? 'Tarjeta BCP'}',
+                              style: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 22),
+
+                    const Text(
+                      'Simular intento de compra',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.bold,
+                        color: azulBCP,
+                      ),
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    const Text(
+                      'Selecciona una tarjeta para simular una compra '
+                      'y comprobar sus reglas de seguridad.',
+                      style: TextStyle(fontSize: 13, color: Colors.grey),
+                    ),
+
+                    const SizedBox(height: 15),
+
+                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      stream: tarjetas?.snapshots(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                          return const Text('No hay tarjetas disponibles.');
+                        }
+
+                        final documentos = snapshot.data!.docs;
+
+                        final indice = documentos.indexWhere(
+                          (doc) => doc.id == tarjetaSeleccionadaId,
+                        );
+
+                        final seleccionada = indice >= 0
+                            ? documentos[indice].id
+                            : documentos.first.id;
+
+                        return DropdownButtonFormField<String>(
+                          value: seleccionada,
+                          decoration: InputDecoration(
+                            labelText: 'Selecciona la tarjeta',
+                            prefixIcon: const Icon(
+                              Icons.credit_card,
+                              color: azulBCP,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          items: documentos.map((doc) {
+                            final datos = doc.data();
+
+                            final nombre = datos['nombre'] ?? 'Tarjeta BCP';
+
+                            final ultimos = datos['ultimosDigitos'] ?? '0000';
+
+                            return DropdownMenuItem<String>(
+                              value: doc.id,
+                              child: Text(
+                                '$nombre - **** $ultimos',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (valor) {
+                            if (valor == null) return;
+
+                            setState(() {
+                              tarjetaSeleccionadaId = valor;
+                            });
+                          },
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 15),
+
+                    TextField(
+                      controller: montoController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'Monto de la compra (S/)',
+                        prefixIcon: const Icon(
+                          Icons.shopping_cart_outlined,
+                          color: azulBCP,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 15),
+
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        onPressed:
+                            procesandoCompra ||
+                                seleccionTarjetaVacia(tarjetaSeleccionadaId)
+                            ? null
+                            : () =>
+                                  simularIntentoCompra(tarjetaSeleccionadaId!),
+                        icon: procesandoCompra
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.security),
+                        label: Text(
+                          procesandoCompra ? 'PROCESANDO...' : 'SIMULAR COMPRA',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: azulBCP,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 25),
+
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Tarjetas vinculadas',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold,
+                            color: azulBCP,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: agregarTarjeta,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Agregar'),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 12),
 
                     if (tarjetas != null)
                       StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -600,6 +776,10 @@ class _InicioScreenState extends State<InicioScreen> {
                           }
 
                           final documentos = snapshot.data!.docs;
+
+                          if (documentos.isEmpty) {
+                            return const Text('No hay tarjetas vinculadas.');
+                          }
 
                           return Column(
                             children: [
@@ -634,7 +814,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                     },
                                     child: Container(
                                       width: double.infinity,
-                                      padding: const EdgeInsets.all(22),
+                                      padding: const EdgeInsets.all(20),
                                       decoration: BoxDecoration(
                                         color: azulBCP,
                                         borderRadius: BorderRadius.circular(18),
@@ -664,9 +844,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                               ),
                                             ],
                                           ),
-
-                                          const SizedBox(height: 25),
-
+                                          const SizedBox(height: 20),
                                           const Text(
                                             'SALDO DISPONIBLE',
                                             style: TextStyle(
@@ -675,9 +853,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                               fontWeight: FontWeight.bold,
                                             ),
                                           ),
-
                                           const SizedBox(height: 5),
-
                                           Text(
                                             'S/ ${saldo.toStringAsFixed(2)}',
                                             style: const TextStyle(
@@ -686,9 +862,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                               fontWeight: FontWeight.bold,
                                             ),
                                           ),
-
-                                          const SizedBox(height: 20),
-
+                                          const SizedBox(height: 18),
                                           Text(
                                             '**** **** **** $ultimos',
                                             style: const TextStyle(
@@ -697,9 +871,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                               letterSpacing: 1,
                                             ),
                                           ),
-
                                           const SizedBox(height: 12),
-
                                           Text(
                                             titular,
                                             style: const TextStyle(
@@ -707,9 +879,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                               fontSize: 14,
                                             ),
                                           ),
-
                                           const SizedBox(height: 12),
-
                                           const Row(
                                             mainAxisAlignment:
                                                 MainAxisAlignment.end,
@@ -746,7 +916,7 @@ class _InicioScreenState extends State<InicioScreen> {
                                     foregroundColor: azulBCP,
                                     minimumSize: const Size(
                                       double.infinity,
-                                      50,
+                                      48,
                                     ),
                                     side: const BorderSide(color: azulBCP),
                                   ),
@@ -755,174 +925,6 @@ class _InicioScreenState extends State<InicioScreen> {
                           );
                         },
                       ),
-
-                    const SizedBox(height: 30),
-
-                    const Text(
-                      'Reglas activas en tu tarjeta',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: azulBCP,
-                      ),
-                    ),
-
-                    const SizedBox(height: 15),
-
-                    reglaActiva(
-                      icono: Icons.notifications_active_outlined,
-                      titulo: 'Límite de alerta',
-                      valor: 'S/${limiteAlerta.toStringAsFixed(2)}',
-                      onTap: cargandoConfiguracion ? null : abrirLimiteAlerta,
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    reglaActiva(
-                      icono: Icons.lock_clock,
-                      titulo: 'Bloqueo horario',
-                      valor: horarioBloqueo,
-                      onTap: cargandoConfiguracion ? null : abrirBloqueoHorario,
-                    ),
-
-                    if (cargandoConfiguracion) ...[
-                      const SizedBox(height: 15),
-                      const Center(
-                        child: CircularProgressIndicator(color: azulBCP),
-                      ),
-                    ],
-
-                    const SizedBox(height: 28),
-
-                    const Text(
-                      'Simular intento de compra',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: azulBCP,
-                      ),
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    const Text(
-                      'Selecciona la tarjeta y representa una compra. '
-                      'Si supera tu límite, J-BCP mostrará una alerta '
-                      'antes de solicitar el código.',
-                      style: TextStyle(fontSize: 13, color: Colors.grey),
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: tarjetas?.snapshots(),
-                      builder: (context, snapshot) {
-                        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                          return const Text('No hay tarjetas disponibles.');
-                        }
-
-                        final documentos = snapshot.data!.docs;
-
-                        final existeSeleccion = documentos.any(
-                          (doc) => doc.id == tarjetaSeleccionadaId,
-                        );
-
-                        final seleccionada = existeSeleccion
-                            ? tarjetaSeleccionadaId
-                            : documentos.first.id;
-
-                        return DropdownButtonFormField<String>(
-                          value: seleccionada,
-                          decoration: InputDecoration(
-                            labelText: 'Selecciona la tarjeta',
-                            prefixIcon: const Icon(
-                              Icons.credit_card,
-                              color: azulBCP,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          items: documentos.map((doc) {
-                            final datos = doc.data();
-
-                            final nombre = datos['nombre'] ?? 'Tarjeta BCP';
-                            final ultimos = datos['ultimosDigitos'] ?? '0000';
-
-                            return DropdownMenuItem<String>(
-                              value: doc.id,
-                              child: Text(
-                                '$nombre - **** $ultimos',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            );
-                          }).toList(),
-                          onChanged: (valor) {
-                            if (valor == null) return;
-
-                            setState(() {
-                              tarjetaSeleccionadaId = valor;
-                            });
-                          },
-                        );
-                      },
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    TextField(
-                      controller: montoController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Monto de la compra (S/)',
-                        prefixIcon: const Icon(
-                          Icons.shopping_cart_outlined,
-                          color: azulBCP,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: ElevatedButton.icon(
-                        onPressed:
-                            cargandoConfiguracion ||
-                                procesandoCompra ||
-                                tarjetaSeleccionadaId == null
-                            ? null
-                            : () =>
-                                  simularIntentoCompra(tarjetaSeleccionadaId!),
-                        icon: procesandoCompra
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.security),
-                        label: Text(
-                          procesandoCompra ? 'PROCESANDO...' : 'SIMULAR COMPRA',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: azulBCP,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -975,6 +977,10 @@ class _InicioScreenState extends State<InicioScreen> {
     );
   }
 
+  static bool seleccionTarjetaVacia(String? id) {
+    return id == null || id.isEmpty;
+  }
+
   static Widget reglaActiva({
     required IconData icono,
     required String titulo,
@@ -985,7 +991,7 @@ class _InicioScreenState extends State<InicioScreen> {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(15),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(14),
@@ -993,8 +999,8 @@ class _InicioScreenState extends State<InicioScreen> {
         ),
         child: Row(
           children: [
-            Icon(icono, color: azulBCP, size: 28),
-            const SizedBox(width: 14),
+            Icon(icono, color: azulBCP, size: 27),
+            const SizedBox(width: 13),
             Expanded(
               child: Text(
                 titulo,
@@ -1008,11 +1014,11 @@ class _InicioScreenState extends State<InicioScreen> {
               valor,
               style: const TextStyle(
                 color: azulBCP,
-                fontSize: 15,
+                fontSize: 14,
                 fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 5),
             const Icon(Icons.chevron_right, color: Colors.grey),
           ],
         ),
@@ -1031,7 +1037,7 @@ class _InicioScreenState extends State<InicioScreen> {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: const EdgeInsets.symmetric(vertical: 13),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
